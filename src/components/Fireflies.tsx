@@ -39,8 +39,9 @@ export default function Fireflies() {
   const frameRef = useRef<number>(0);
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+    const element = containerRef.current;
+    if (!element) return;
+    const container: HTMLDivElement = element;
 
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       return staticFireflies(container);
