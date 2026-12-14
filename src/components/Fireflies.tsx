@@ -19,6 +19,21 @@ function randomIn(x: number, y: number, z: number) {
   );
 }
 
+// Decorative graphics must never make the portfolio unusable.
+function staticFireflies(container: HTMLDivElement) {
+  container.style.backgroundImage = [
+    'radial-gradient(circle at 18% 22%, rgba(251,191,36,.65), transparent 4px)',
+    'radial-gradient(circle at 31% 64%, rgba(251,191,36,.45), transparent 5px)',
+    'radial-gradient(circle at 44% 35%, rgba(255,224,150,.7), transparent 5px)',
+    'radial-gradient(circle at 59% 76%, rgba(251,191,36,.6), transparent 4px)',
+    'radial-gradient(circle at 68% 19%, rgba(251,191,36,.4), transparent 3px)',
+    'radial-gradient(circle at 79% 53%, rgba(255,224,150,.6), transparent 5px)',
+    'radial-gradient(circle at 87% 32%, rgba(251,191,36,.45), transparent 4px)',
+    'radial-gradient(circle at 22% 83%, rgba(251,191,36,.3), transparent 3px)',
+  ].join(', ');
+  return () => { container.style.removeProperty('background-image'); };
+}
+
 export default function Fireflies() {
   const containerRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<number>(0);
@@ -26,6 +41,10 @@ export default function Fireflies() {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return staticFireflies(container);
+    }
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(
@@ -36,7 +55,13 @@ export default function Fireflies() {
     );
     camera.position.z = 26;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+    } catch {
+      // WebGL2 can be unavailable on Linux drivers, VMs and hardened browsers.
+      return staticFireflies(container);
+    }
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     renderer.domElement.style.width = '100%';
@@ -48,7 +73,12 @@ export default function Fireflies() {
     const spriteSize = 64;
     const spriteCanvas = document.createElement('canvas');
     spriteCanvas.width = spriteCanvas.height = spriteSize;
-    const ctx = spriteCanvas.getContext('2d')!;
+    const ctx = spriteCanvas.getContext('2d');
+    if (!ctx) {
+      renderer.dispose();
+      renderer.domElement.remove();
+      return staticFireflies(container);
+    }
     const grad = ctx.createRadialGradient(
       spriteSize / 2, spriteSize / 2, 0,
       spriteSize / 2, spriteSize / 2, spriteSize / 2
@@ -101,8 +131,18 @@ export default function Fireflies() {
     }
 
     let time = 0;
+    let stopped = false;
+    function useStaticFallback() {
+      if (stopped) return;
+      stopped = true;
+      cancelAnimationFrame(frameRef.current);
+      renderer.domElement.remove();
+      staticFireflies(container);
+    }
+    renderer.domElement.addEventListener('webglcontextlost', useStaticFallback);
+
     function animate() {
-      frameRef.current = requestAnimationFrame(animate);
+      if (stopped) return;
       time += 0.016;
 
       for (const { geo, flies } of systems) {
@@ -135,12 +175,18 @@ export default function Fireflies() {
         geo.attributes.color!.needsUpdate = true;
       }
 
-      renderer.render(scene, camera);
+      try {
+        renderer.render(scene, camera);
+      } catch {
+        useStaticFallback();
+        return;
+      }
+      frameRef.current = requestAnimationFrame(animate);
     }
     animate();
 
     function onResize() {
-      if (!container) return;
+      if (stopped) return;
       camera.aspect = container.clientWidth / container.clientHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(container.clientWidth, container.clientHeight);
@@ -150,6 +196,8 @@ export default function Fireflies() {
     return () => {
       window.removeEventListener('resize', onResize);
       cancelAnimationFrame(frameRef.current);
+      renderer.domElement.removeEventListener('webglcontextlost', useStaticFallback);
+      container.style.removeProperty('background-image');
       for (const { points, geo } of systems) {
         scene.remove(points);
         geo.dispose();
